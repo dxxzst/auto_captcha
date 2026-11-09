@@ -48,8 +48,6 @@ function cacheElements() {
     elements.configBaseUrl = document.getElementById('config-base-url');
     elements.configApiKey = document.getElementById('config-api-key');
     elements.configModel = document.getElementById('config-model');
-    elements.configMaxTokens = document.getElementById('config-max-tokens');
-    elements.configTemperature = document.getElementById('config-temperature');
     elements.configCustomPrompt = document.getElementById('config-custom-prompt');
 
     // 设置
@@ -106,6 +104,7 @@ function bindEvents() {
     // 对话框
     elements.btnCloseDialog.addEventListener('click', closeDialog);
     // 注意：不再监听点击遮罩层关闭，防止误操作
+    elements.configType.addEventListener('change', () => updatePlaceholdersByType(elements.configType.value));
     elements.btnToggleKey.addEventListener('click', toggleApiKeyVisibility);
     elements.btnTestConnection.addEventListener('click', testConnection);
     elements.btnSaveConfig.addEventListener('click', saveConfig);
@@ -188,7 +187,7 @@ async function loadConfigs() {
       <div class="config-item-header">
         <div class="config-item-info">
           <span class="config-item-name">${escapeHtml(config.name)}</span>
-          <span class="config-item-type">${config.type === 'gemini' ? 'Gemini' : 'OpenAI兼容'}</span>
+          <span class="config-item-type">${getApiTypeLabel(config.type)}</span>
         </div>
         <div class="config-item-actions">
           ${config.id === activeId ? '<span class="active-badge">当前使用</span>' : `<button class="btn btn-text btn-activate" data-id="${config.id}">启用</button>`}
@@ -240,6 +239,45 @@ async function loadConfigs() {
 }
 
 /**
+ * 获取API类型的显示名称
+ * @param {string} type - API类型
+ * @returns {string}
+ */
+function getApiTypeLabel(type) {
+    switch (type) {
+        case API_TYPES.GEMINI:
+            return 'Gemini';
+        case API_TYPES.CLAUDE:
+            return 'Claude';
+        case API_TYPES.OPENAI_COMPATIBLE:
+        default:
+            return 'OpenAI兼容';
+    }
+}
+
+/**
+ * 根据API类型更新输入框占位符提示
+ * @param {string} type - API类型
+ */
+function updatePlaceholdersByType(type) {
+    switch (type) {
+        case API_TYPES.CLAUDE:
+            elements.configBaseUrl.placeholder = 'https://api.anthropic.com';
+            elements.configModel.placeholder = 'claude-sonnet-4-5';
+            break;
+        case API_TYPES.GEMINI:
+            elements.configBaseUrl.placeholder = 'https://generativelanguage.googleapis.com/v1beta';
+            elements.configModel.placeholder = 'gemini-2.5-flash';
+            break;
+        case API_TYPES.OPENAI_COMPATIBLE:
+        default:
+            elements.configBaseUrl.placeholder = 'https://api.openai.com/v1';
+            elements.configModel.placeholder = 'gpt-4o';
+            break;
+    }
+}
+
+/**
  * 打开预设对话框
  * @param {string} preset - 预设名称
  */
@@ -247,18 +285,17 @@ function openPresetDialog(preset) {
     editingConfigId = null;
     elements.dialogTitle.textContent = '添加配置';
 
-    const template = PRESET_TEMPLATES[preset] || PRESET_TEMPLATES.custom;
+    const template = PRESET_TEMPLATES[preset] || PRESET_TEMPLATES.custom_openai;
 
     elements.configId.value = '';
-    elements.configName.value = template.name === '自定义API' ? '' : template.name;
+    elements.configName.value = template.name || '';
     elements.configType.value = template.type;
     elements.configBaseUrl.value = template.baseUrl;
     elements.configApiKey.value = '';
     elements.configModel.value = template.model || '';
-    elements.configMaxTokens.value = template.maxTokens || 500;
-    elements.configTemperature.value = template.temperature || 1;
     elements.configCustomPrompt.value = '';
 
+    updatePlaceholdersByType(template.type);
     elements.configDialog.classList.remove('hidden');
 }
 
@@ -284,10 +321,9 @@ async function editConfig(configId) {
     elements.configBaseUrl.value = config.baseUrl;
     elements.configApiKey.value = config.apiKey;
     elements.configModel.value = config.model;
-    elements.configMaxTokens.value = config.maxTokens || 500;
-    elements.configTemperature.value = config.temperature || 1;
     elements.configCustomPrompt.value = config.customPrompt || '';
 
+    updatePlaceholdersByType(config.type);
     elements.configDialog.classList.remove('hidden');
 }
 
@@ -387,8 +423,6 @@ function getFormConfig() {
         baseUrl: elements.configBaseUrl.value.trim(),
         apiKey: elements.configApiKey.value.trim(),
         model: elements.configModel.value.trim(),
-        maxTokens: parseInt(elements.configMaxTokens.value) || 500,
-        temperature: parseFloat(elements.configTemperature.value) || 1,
         customPrompt: elements.configCustomPrompt.value.trim()
     };
 }

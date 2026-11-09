@@ -16,54 +16,31 @@ export const API_TYPES = {
     CLAUDE: 'claude'
 };
 
-// 预设TAPI配置模板
+// 预设API配置模板
 export const PRESET_TEMPLATES = {
     openai: {
         name: 'OpenAI',
         type: API_TYPES.OPENAI_COMPATIBLE,
         baseUrl: 'https://api.openai.com/v1',
-        model: 'gpt-4o',
-        maxTokens: 500,
-        temperature: 1
+        model: 'gpt-4o'
     },
     claude: {
         name: 'Claude',
         type: API_TYPES.CLAUDE,
         baseUrl: 'https://api.anthropic.com',
-        model: 'claude-3-5-sonnet-20241022',
-        maxTokens: 1024
-    },
-    azure_openai: {
-        name: 'Azure OpenAI',
-        type: API_TYPES.OPENAI_COMPATIBLE,
-        baseUrl: 'https://YOUR_RESOURCE.openai.azure.com/openai/deployments/YOUR_DEPLOYMENT',
-        model: 'gpt-4o',
-        maxTokens: 500,
-        temperature: 1,
-        customHeaders: {
-            'api-key': '' // Azure使用api-key头
-        }
+        model: 'claude-sonnet-4-5'
     },
     gemini: {
         name: 'Google Gemini',
         type: API_TYPES.GEMINI,
         baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-        model: 'gemini-1.5-flash'
+        model: 'gemini-2.5-flash'
     },
     custom_openai: {
-        name: '自定义(OpenAI格式)',
+        name: '',
         type: API_TYPES.OPENAI_COMPATIBLE,
         baseUrl: '',
-        model: '',
-        maxTokens: 500,
-        temperature: 1
-    },
-    custom_claude: {
-        name: '自定义(Claude格式)',
-        type: API_TYPES.CLAUDE,
-        baseUrl: '',
-        model: 'claude-3-5-sonnet-20241022',
-        maxTokens: 1024
+        model: ''
     }
 };
 
@@ -92,27 +69,29 @@ export class ApiManager {
      */
     getAdapter(config) {
         const key = config.id || config.type;
+        const existing = this.adapters.get(key);
 
-        if (!this.adapters.has(key)) {
-            let adapter;
-
-            switch (config.type) {
-                case API_TYPES.GEMINI:
-                    adapter = new GeminiAdapter(config);
-                    break;
-                case API_TYPES.CLAUDE:
-                    adapter = new ClaudeAdapter(config);
-                    break;
-                case API_TYPES.OPENAI_COMPATIBLE:
-                default:
-                    adapter = new OpenAICompatibleAdapter(config);
-                    break;
-            }
-
-            this.adapters.set(key, adapter);
+        if (existing && existing.config?.type === config.type) {
+            existing.updateConfig(config);
+            return existing;
         }
 
-        return this.adapters.get(key);
+        let adapter;
+        switch (config.type) {
+            case API_TYPES.GEMINI:
+                adapter = new GeminiAdapter(config);
+                break;
+            case API_TYPES.CLAUDE:
+                adapter = new ClaudeAdapter(config);
+                break;
+            case API_TYPES.OPENAI_COMPATIBLE:
+            default:
+                adapter = new OpenAICompatibleAdapter(config);
+                break;
+        }
+
+        this.adapters.set(key, adapter);
+        return adapter;
     }
 
     /**

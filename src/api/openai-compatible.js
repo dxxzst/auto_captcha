@@ -17,8 +17,6 @@ export class OpenAICompatibleAdapter {
         this.config = {
             baseUrl: 'https://api.openai.com/v1',
             model: 'gpt-4o',
-            maxTokens: 500,
-            temperature: 1,
             ...config
         };
 
@@ -84,15 +82,12 @@ export class OpenAICompatibleAdapter {
                         {
                             type: 'image_url',
                             image_url: {
-                                url: imageUrl,
-                                detail: 'high'
+                                url: imageUrl
                             }
                         }
                     ]
                 }
-            ],
-            max_tokens: this.config.maxTokens,
-            temperature: this.config.temperature
+            ]
         };
 
         logger.debug('请求配置', {
@@ -145,8 +140,7 @@ export class OpenAICompatibleAdapter {
                     role: 'user',
                     content: 'Hi, please respond with "OK" to confirm the connection.'
                 }
-            ],
-            max_tokens: 10
+            ]
         };
 
         const response = await fetch(`${this.config.baseUrl}/chat/completions`, {

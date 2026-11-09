@@ -53,8 +53,8 @@ auto_captcha/
 | 服务 | API地址 | 模型 |
 |------|---------|------|
 | OpenAI | `https://api.openai.com/v1` | gpt-4o |
-| Claude | `https://api.anthropic.com` | claude-3-5-sonnet-20241022 |
-| Gemini | `https://generativelanguage.googleapis.com/v1beta` | gemini-1.5-flash |
+| Claude | `https://api.anthropic.com` | claude-sonnet-4-5 |
+| Gemini | `https://generativelanguage.googleapis.com/v1beta` | gemini-2.5-flash |
 | 自定义 | 您的API地址 | 对应模型名称 |
 
 ## 💡 使用方法

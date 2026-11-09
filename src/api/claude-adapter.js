@@ -16,8 +16,7 @@ export class ClaudeAdapter {
     constructor(config) {
         this.config = {
             baseUrl: 'https://api.anthropic.com',
-            model: 'claude-3-5-sonnet-20241022',
-            maxTokens: 1024,
+            model: 'claude-sonnet-4-5',
             ...config
         };
 
@@ -80,7 +79,7 @@ export class ClaudeAdapter {
 
         const requestBody = {
             model: this.config.model,
-            max_tokens: this.config.maxTokens || 1024,
+            max_tokens: 1024,
             messages: [
                 {
                     role: 'user',

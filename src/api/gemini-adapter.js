@@ -16,7 +16,7 @@ export class GeminiAdapter {
     constructor(config) {
         this.config = {
             baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-            model: 'gemini-1.5-flash',
+            model: 'gemini-2.5-flash',
             ...config
         };
 
@@ -69,11 +69,7 @@ export class GeminiAdapter {
                         }
                     ]
                 }
-            ],
-            generationConfig: {
-                temperature: 1,
-                maxOutputTokens: 500
-            }
+            ]
         };
 
         const url = `${this.config.baseUrl}/models/${this.config.model}:generateContent?key=${this.config.apiKey}`;
@@ -144,11 +140,7 @@ export class GeminiAdapter {
                         }
                     ]
                 }
-            ],
-            generationConfig: {
-                temperature: 1,
-                maxOutputTokens: 500
-            }
+            ]
         };
 
         const url = `${this.config.baseUrl}/models/${this.config.model}:generateContent?key=${this.config.apiKey}`;
