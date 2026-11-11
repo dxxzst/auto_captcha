@@ -25,6 +25,22 @@ export const DEFAULT_SETTINGS = {
   historyRetention: 7 // 天数
 };
 
+// 异步串行锁，防止并发读-改-写产生竞态覆盖
+const storageLocks = new Map();
+
+/**
+ * 对指定存储键执行串行化更新操作
+ * @param {string} lockKey - 锁标识
+ * @param {Function} fn - 异步操作函数
+ * @returns {Promise<any>}
+ */
+function withStorageLock(lockKey, fn) {
+  const prev = storageLocks.get(lockKey) || Promise.resolve();
+  const next = prev.then(() => fn(), () => fn());
+  storageLocks.set(lockKey, next.catch(() => {}));
+  return next;
+}
+
 /**
  * 获取存储数据
  * @param {string|string[]} keys - 要获取的键名
@@ -141,25 +157,27 @@ export async function getDecryptedApiConfigs() {
  * @returns {Promise<string>} - 新配置的ID
  */
 export async function addApiConfig(config) {
-  const configs = await getApiConfigs();
-  const newConfig = {
-    ...config,
-    id: generateId(),
-    createdAt: Date.now()
-  };
+  return withStorageLock(STORAGE_KEYS.API_CONFIGS, async () => {
+    const configs = await getApiConfigs();
+    const newConfig = {
+      ...config,
+      id: generateId(),
+      createdAt: Date.now()
+    };
 
-  // 加密API密钥
-  newConfig.apiKey = newConfig.apiKey ? await encrypt(newConfig.apiKey) : '';
+    // 加密API密钥
+    newConfig.apiKey = newConfig.apiKey ? await encrypt(newConfig.apiKey) : '';
 
-  configs.push(newConfig);
-  await set({ [STORAGE_KEYS.API_CONFIGS]: configs });
+    configs.push(newConfig);
+    await set({ [STORAGE_KEYS.API_CONFIGS]: configs });
 
-  // 如果是第一个配置，设为活跃配置
-  if (configs.length === 1) {
-    await setActiveConfigId(newConfig.id);
-  }
+    // 如果是第一个配置，设为活跃配置
+    if (configs.length === 1) {
+      await setActiveConfigId(newConfig.id);
+    }
 
-  return newConfig.id;
+    return newConfig.id;
+  });
 }
 
 /**
@@ -169,25 +187,29 @@ export async function addApiConfig(config) {
  * @returns {Promise<void>}
  */
 export async function updateApiConfig(id, updates) {
-  const configs = await getApiConfigs();
-  const index = configs.findIndex(c => c.id === id);
+  return withStorageLock(STORAGE_KEYS.API_CONFIGS, async () => {
+    const configs = await getApiConfigs();
+    const index = configs.findIndex(c => c.id === id);
 
-  if (index === -1) {
-    throw new Error('配置不存在');
-  }
+    if (index === -1) {
+      throw new Error('配置不存在');
+    }
 
-  // 如果更新了API密钥，重新加密
-  if (updates.apiKey !== undefined) {
-    updates.apiKey = updates.apiKey ? await encrypt(updates.apiKey) : '';
-  }
+    const updatedFields = { ...updates };
 
-  configs[index] = {
-    ...configs[index],
-    ...updates,
-    updatedAt: Date.now()
-  };
+    // 如果更新了API密钥，重新加密
+    if (updatedFields.apiKey !== undefined) {
+      updatedFields.apiKey = updatedFields.apiKey ? await encrypt(updatedFields.apiKey) : '';
+    }
 
-  await set({ [STORAGE_KEYS.API_CONFIGS]: configs });
+    configs[index] = {
+      ...configs[index],
+      ...updatedFields,
+      updatedAt: Date.now()
+    };
+
+    await set({ [STORAGE_KEYS.API_CONFIGS]: configs });
+  });
 }
 
 /**
@@ -196,18 +218,20 @@ export async function updateApiConfig(id, updates) {
  * @returns {Promise<void>}
  */
 export async function deleteApiConfig(id) {
-  const configs = await getApiConfigs();
-  const filteredConfigs = configs.filter(c => c.id !== id);
+  return withStorageLock(STORAGE_KEYS.API_CONFIGS, async () => {
+    const configs = await getApiConfigs();
+    const filteredConfigs = configs.filter(c => c.id !== id);
 
-  await set({ [STORAGE_KEYS.API_CONFIGS]: filteredConfigs });
+    await set({ [STORAGE_KEYS.API_CONFIGS]: filteredConfigs });
 
-  // 如果删除的是活跃配置，切换到第一个配置
-  const activeId = await getActiveConfigId();
-  if (activeId === id && filteredConfigs.length > 0) {
-    await setActiveConfigId(filteredConfigs[0].id);
-  } else if (filteredConfigs.length === 0) {
-    await remove(STORAGE_KEYS.ACTIVE_CONFIG_ID);
-  }
+    // 如果删除的是活跃配置，切换到第一个配置
+    const activeId = await getActiveConfigId();
+    if (activeId === id && filteredConfigs.length > 0) {
+      await setActiveConfigId(filteredConfigs[0].id);
+    } else if (filteredConfigs.length === 0) {
+      await remove(STORAGE_KEYS.ACTIVE_CONFIG_ID);
+    }
+  });
 }
 
 /**
@@ -289,23 +313,25 @@ export async function getHistory(limit = 100) {
  * @returns {Promise<void>}
  */
 export async function addHistory(record) {
-  const history = await getHistory(999);
-  const newRecord = {
-    ...record,
-    id: generateId(),
-    timestamp: Date.now()
-  };
+  return withStorageLock(STORAGE_KEYS.HISTORY, async () => {
+    const history = await getHistory(999);
+    const newRecord = {
+      ...record,
+      id: generateId(),
+      timestamp: Date.now()
+    };
 
-  history.unshift(newRecord);
+    history.unshift(newRecord);
 
-  // 清理过期记录
-  const settings = await getSettings();
-  const retentionMs = settings.historyRetention * 24 * 60 * 60 * 1000;
-  const cutoff = Date.now() - retentionMs;
-  const filteredHistory = history.filter(r => r.timestamp > cutoff);
+    // 清理过期记录
+    const settings = await getSettings();
+    const retentionMs = settings.historyRetention * 24 * 60 * 60 * 1000;
+    const cutoff = Date.now() - retentionMs;
+    const filteredHistory = history.filter(r => r.timestamp > cutoff);
 
-  // 最多保留500条
-  await set({ [STORAGE_KEYS.HISTORY]: filteredHistory.slice(0, 500) });
+    // 最多保留500条
+    await set({ [STORAGE_KEYS.HISTORY]: filteredHistory.slice(0, 500) });
+  });
 }
 
 /**
@@ -339,17 +365,19 @@ export async function getStats() {
  * @returns {Promise<void>}
  */
 export async function updateStats(success, time = 0) {
-  const stats = await getStats();
+  return withStorageLock(STORAGE_KEYS.STATS, async () => {
+    const stats = await getStats();
 
-  stats.totalRequests++;
-  if (success) {
-    stats.successCount++;
-  } else {
-    stats.failCount++;
-  }
-  stats.totalTime += time;
+    stats.totalRequests++;
+    if (success) {
+      stats.successCount++;
+    } else {
+      stats.failCount++;
+    }
+    stats.totalTime += time;
 
-  await set({ [STORAGE_KEYS.STATS]: stats });
+    await set({ [STORAGE_KEYS.STATS]: stats });
+  });
 }
 
 /**
@@ -407,13 +435,15 @@ export async function getSiteRule(hostname) {
  * @returns {Promise<void>}
  */
 export async function saveSiteRule(hostname, rule) {
-  const rules = await getSiteRules();
-  rules[hostname] = {
-    ...rule,
-    hostname,
-    updatedAt: Date.now()
-  };
-  await set({ [SITE_RULES_KEY]: rules });
+  return withStorageLock(SITE_RULES_KEY, async () => {
+    const rules = await getSiteRules();
+    rules[hostname] = {
+      ...rule,
+      hostname,
+      updatedAt: Date.now()
+    };
+    await set({ [SITE_RULES_KEY]: rules });
+  });
 }
 
 /**
@@ -422,9 +452,11 @@ export async function saveSiteRule(hostname, rule) {
  * @returns {Promise<void>}
  */
 export async function deleteSiteRule(hostname) {
-  const rules = await getSiteRules();
-  delete rules[hostname];
-  await set({ [SITE_RULES_KEY]: rules });
+  return withStorageLock(SITE_RULES_KEY, async () => {
+    const rules = await getSiteRules();
+    delete rules[hostname];
+    await set({ [SITE_RULES_KEY]: rules });
+  });
 }
 
 /**

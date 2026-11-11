@@ -3,12 +3,28 @@
  * 将识别结果填入验证码输入框
  */
 
-import * as logger from '../utils/logger.js';
+(function () {
+    'use strict';
+
+    const logger = {
+        debug: (msg, ...args) => {
+            if (window.__captchaDebugMode) console.log('[AI Captcha]', msg, ...args);
+        },
+        info: (msg, ...args) => {
+            if (window.__captchaDebugMode) console.log('[AI Captcha]', msg, ...args);
+        },
+        warn: (msg, ...args) => {
+            if (window.__captchaDebugMode) console.warn('[AI Captcha]', msg, ...args);
+        },
+        error: (msg, ...args) => {
+            console.error('[AI Captcha]', msg, ...args);
+        }
+    };
 
 /**
  * 自动填充类
  */
-export class AutoFill {
+class AutoFill {
     constructor() {
         this.lastFilledInput = null;
     }
@@ -23,8 +39,7 @@ export class AutoFill {
     async fill(inputElement, text, options = {}) {
         const {
             simulate = true,  // 是否模拟用户输入
-            autoSubmit = false,  // 是否自动提交
-            confirmBeforeSubmit = true  // 提交前是否确认
+            autoSubmit = false  // 是否自动提交
         } = options;
 
         try {
@@ -60,15 +75,7 @@ export class AutoFill {
 
             // 自动提交
             if (autoSubmit) {
-                if (confirmBeforeSubmit) {
-                    // 等待用户确认
-                    const confirmed = await this.showConfirmation(text);
-                    if (confirmed) {
-                        await this.submitForm(inputElement);
-                    }
-                } else {
-                    await this.submitForm(inputElement);
-                }
+                await this.submitForm(inputElement);
             }
 
             return true;
@@ -128,11 +135,25 @@ export class AutoFill {
      * @param {string} key - 按键
      */
     dispatchKeyEvent(element, eventType, key) {
+        let code = key;
+        let keyCode = key.charCodeAt(0);
+
+        if (key === 'Enter') {
+            code = 'Enter';
+            keyCode = 13;
+        } else if (/^[a-zA-Z]$/.test(key)) {
+            code = `Key${key.toUpperCase()}`;
+            keyCode = key.toUpperCase().charCodeAt(0);
+        } else if (/^[0-9]$/.test(key)) {
+            code = `Digit${key}`;
+            keyCode = key.charCodeAt(0);
+        }
+
         const event = new KeyboardEvent(eventType, {
             key: key,
-            code: `Key${key.toUpperCase()}`,
-            charCode: key.charCodeAt(0),
-            keyCode: key.charCodeAt(0),
+            code: code,
+            charCode: keyCode,
+            keyCode: keyCode,
             bubbles: true,
             cancelable: true
         });
@@ -152,107 +173,12 @@ export class AutoFill {
      * @param {HTMLInputElement} input - 输入框
      */
     highlightInput(input) {
-        const originalBorder = input.style.border;
-        const originalBoxShadow = input.style.boxShadow;
-
-        input.style.border = '2px solid #4CAF50';
-        input.style.boxShadow = '0 0 8px rgba(76, 175, 80, 0.5)';
+        input.setAttribute('data-captcha-filled', 'true');
 
         // 2秒后恢复
         setTimeout(() => {
-            input.style.border = originalBorder;
-            input.style.boxShadow = originalBoxShadow;
+            input.removeAttribute('data-captcha-filled');
         }, 2000);
-    }
-
-    /**
-     * 显示确认对话框
-     * @param {string} text - 识别结果
-     * @returns {Promise<boolean>}
-     */
-    async showConfirmation(text) {
-        return new Promise((resolve) => {
-            // 创建确认对话框
-            const overlay = document.createElement('div');
-            overlay.id = 'captcha-confirm-overlay';
-            overlay.style.cssText = `
-        position: fixed;
-        top: 0;
-        left: 0;
-        right: 0;
-        bottom: 0;
-        background: rgba(0, 0, 0, 0.5);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        z-index: 999999;
-      `;
-
-            const dialog = document.createElement('div');
-            dialog.style.cssText = `
-        background: white;
-        padding: 24px;
-        border-radius: 12px;
-        box-shadow: 0 4px 20px rgba(0, 0, 0, 0.2);
-        max-width: 300px;
-        text-align: center;
-      `;
-
-            dialog.innerHTML = `
-        <h3 style="margin: 0 0 16px 0; color: #333;">确认提交?</h3>
-        <p style="margin: 0 0 20px 0; color: #666; font-size: 14px;">
-          识别结果: <strong style="color: #4CAF50; font-size: 18px;">${text}</strong>
-        </p>
-        <div style="display: flex; gap: 12px; justify-content: center;">
-          <button id="captcha-confirm-yes" style="
-            padding: 8px 24px;
-            border: none;
-            border-radius: 6px;
-            background: #4CAF50;
-            color: white;
-            cursor: pointer;
-            font-size: 14px;
-          ">确认</button>
-          <button id="captcha-confirm-no" style="
-            padding: 8px 24px;
-            border: 1px solid #ddd;
-            border-radius: 6px;
-            background: white;
-            color: #666;
-            cursor: pointer;
-            font-size: 14px;
-          ">取消</button>
-        </div>
-      `;
-
-            overlay.appendChild(dialog);
-            document.body.appendChild(overlay);
-
-            // 事件处理
-            const yesBtn = dialog.querySelector('#captcha-confirm-yes');
-            const noBtn = dialog.querySelector('#captcha-confirm-no');
-
-            const cleanup = () => {
-                overlay.remove();
-            };
-
-            yesBtn.onclick = () => {
-                cleanup();
-                resolve(true);
-            };
-
-            noBtn.onclick = () => {
-                cleanup();
-                resolve(false);
-            };
-
-            overlay.onclick = (e) => {
-                if (e.target === overlay) {
-                    cleanup();
-                    resolve(false);
-                }
-            };
-        });
     }
 
     /**
@@ -279,15 +205,21 @@ export class AutoFill {
             }
         } else {
             // 尝试查找提交按钮
-            const parent = input.parentElement?.parentElement || document;
+            logger.info('未找到表单，尝试查找提交按钮...');
+            const parent = input.parentElement?.parentElement?.parentElement || document;
             const submitBtn = parent.querySelector(
                 'button[type="submit"], input[type="submit"], button:not([type])'
             );
 
             if (submitBtn) {
+                logger.info('点击提交按钮');
                 submitBtn.click();
             } else {
-                logger.warn('未找到提交按钮');
+                // 模拟按回车键
+                logger.info('模拟回车键提交');
+                this.dispatchKeyEvent(input, 'keydown', 'Enter');
+                this.dispatchKeyEvent(input, 'keypress', 'Enter');
+                this.dispatchKeyEvent(input, 'keyup', 'Enter');
             }
         }
     }
@@ -301,4 +233,5 @@ export class AutoFill {
     }
 }
 
-export default AutoFill;
+    window.__AutoFill = AutoFill;
+})();

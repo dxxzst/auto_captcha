@@ -59,9 +59,10 @@ export class OpenAICompatibleAdapter {
      * 识别验证码
      * @param {string} imageData - Base64编码的图像数据（不含前缀）
      * @param {string} prompt - 识别提示词
+     * @param {object} options - 请求选项（如 signal）
      * @returns {Promise<object>} - 识别结果
      */
-    async recognize(imageData, prompt) {
+    async recognize(imageData, prompt, options = {}) {
         logger.debug('OpenAI兼容适配器开始识别');
 
         // 确定图像格式
@@ -98,7 +99,8 @@ export class OpenAICompatibleAdapter {
         const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
             method: 'POST',
             headers: this.buildHeaders(),
-            body: JSON.stringify(requestBody)
+            body: JSON.stringify(requestBody),
+            signal: options.signal
         });
 
         if (!response.ok) {
@@ -128,9 +130,10 @@ export class OpenAICompatibleAdapter {
 
     /**
      * 测试连接
+     * @param {object} options - 请求选项（如 signal）
      * @returns {Promise<object>}
      */
-    async testConnection() {
+    async testConnection(options = {}) {
         logger.debug('OpenAI兼容适配器测试连接');
 
         const requestBody = {
@@ -146,7 +149,8 @@ export class OpenAICompatibleAdapter {
         const response = await fetch(`${this.config.baseUrl}/chat/completions`, {
             method: 'POST',
             headers: this.buildHeaders(),
-            body: JSON.stringify(requestBody)
+            body: JSON.stringify(requestBody),
+            signal: options.signal
         });
 
         if (!response.ok) {

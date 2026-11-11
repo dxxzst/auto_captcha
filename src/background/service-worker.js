@@ -10,6 +10,36 @@ import * as logger from '../utils/logger.js';
 // 初始化
 logger.info('Service Worker 启动');
 
+/**
+ * 同步调试日志级别
+ */
+async function syncDebugLevel() {
+    try {
+        const settings = await storage.getSettings();
+        if (settings.debugMode) {
+            logger.enableDebug();
+        } else {
+            logger.disableDebug();
+        }
+    } catch (e) {
+        // 忽略读取失败
+    }
+}
+
+syncDebugLevel();
+
+// 监听设置变更以动态更新日志级别
+chrome.storage.onChanged.addListener((changes, areaName) => {
+    if (areaName === 'local' && changes[storage.STORAGE_KEYS.SETTINGS]) {
+        const newSettings = changes[storage.STORAGE_KEYS.SETTINGS].newValue;
+        if (newSettings?.debugMode) {
+            logger.enableDebug();
+        } else {
+            logger.disableDebug();
+        }
+    }
+});
+
 // 监听安装事件
 chrome.runtime.onInstalled.addListener(async (details) => {
     logger.info('扩展安装/更新', { reason: details.reason });

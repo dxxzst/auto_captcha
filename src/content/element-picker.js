@@ -6,9 +6,20 @@
 (function () {
     'use strict';
 
-    // 调试模式（从父上下文继承，如果存在的话）
-    const debugMode = window.__captchaDebugMode || false;
-    const log = (msg) => { if (debugMode) console.log('[AI Captcha]', msg); };
+    // 调试模式（从父上下文动态读取）
+    const log = (msg) => { if (window.__captchaDebugMode) console.log('[AI Captcha]', msg); };
+
+    /**
+     * 安全获取元素类名字符串（兼容 SVGElement）
+     */
+    function getElementClassName(element) {
+        if (!element) return '';
+        if (typeof element.className === 'string') return element.className;
+        if (element.className && typeof element.className.baseVal === 'string') {
+            return element.className.baseVal;
+        }
+        return element.getAttribute?.('class') || '';
+    }
 
     // 选择器状态
     let isActive = false;
@@ -49,6 +60,18 @@
         clearHighlight();
 
         log('元素选择器已停止');
+    }
+
+    /**
+     * 结束选择并触发回调（先保存回调引用，防止 stopPicker 将其置空）
+     * @param {object} result - 选择结果
+     */
+    function finishPicker(result) {
+        const callback = onSelectCallback;
+        stopPicker();
+        if (callback) {
+            callback(result);
+        }
     }
 
     /**
@@ -116,10 +139,7 @@
         document.body.appendChild(tooltip);
 
         document.getElementById('picker-cancel-btn').addEventListener('click', () => {
-            stopPicker();
-            if (onSelectCallback) {
-                onSelectCallback({ cancelled: true });
-            }
+            finishPicker({ cancelled: true });
         });
     }
 
@@ -211,16 +231,12 @@
             const elementInfo = getElementInfo(hoveredElement);
             const selector = generateSelector(hoveredElement);
 
-            stopPicker();
-
-            if (onSelectCallback) {
-                onSelectCallback({
-                    success: true,
-                    element: hoveredElement,
-                    selector: selector,
-                    info: elementInfo
-                });
-            }
+            finishPicker({
+                success: true,
+                element: hoveredElement,
+                selector: selector,
+                info: elementInfo
+            });
         }
     }
 
@@ -232,10 +248,7 @@
 
         if (e.key === 'Escape') {
             e.preventDefault();
-            stopPicker();
-            if (onSelectCallback) {
-                onSelectCallback({ cancelled: true });
-            }
+            finishPicker({ cancelled: true });
         }
     }
 
@@ -243,9 +256,8 @@
      * 检查元素是否可选择
      */
     function isSelectableElement(element) {
-        return element.tagName === 'IMG' ||
-            element.tagName === 'CANVAS' ||
-            element.tagName === 'SVG';
+        const tag = (element.tagName || '').toLowerCase();
+        return tag === 'img' || tag === 'canvas' || tag === 'svg';
     }
 
     /**
@@ -282,10 +294,11 @@
         const rect = element.getBoundingClientRect();
         let info = `${element.tagName.toLowerCase()}`;
 
+        const className = getElementClassName(element);
         if (element.id) {
             info += `#${element.id}`;
-        } else if (element.className) {
-            const classes = element.className.toString().split(' ').slice(0, 2).join('.');
+        } else if (className) {
+            const classes = className.split(' ').slice(0, 2).join('.');
             if (classes) info += `.${classes}`;
         }
 
@@ -299,11 +312,12 @@
      */
     function getElementInfo(element) {
         const rect = element.getBoundingClientRect();
+        const className = getElementClassName(element);
 
         return {
             tagName: element.tagName.toLowerCase(),
             id: element.id || null,
-            className: element.className ? element.className.toString() : null,
+            className: className || null,
             src: element.src || null,
             width: Math.round(rect.width),
             height: Math.round(rect.height)
@@ -317,33 +331,26 @@
     function generateSelector(element) {
         // 优先使用ID
         if (element.id) {
-            return `#${element.id}`;
+            return `#${CSS.escape(element.id)}`;
         }
 
+        const className = getElementClassName(element);
+
         // 尝试使用类名组合
-        if (element.className) {
-            const classes = element.className.toString().trim().split(/\s+/);
-            const validClasses = classes.filter(c => c && !c.includes(':'));
+        if (className) {
+            const classes = className.trim().split(/\s+/);
+            const validClasses = classes.filter(c => c && !c.includes(':')).map(c => CSS.escape(c));
 
             if (validClasses.length > 0) {
                 const selector = `${element.tagName.toLowerCase()}.${validClasses.join('.')}`;
 
                 // 验证选择器是否唯一
-                if (document.querySelectorAll(selector).length === 1) {
-                    return selector;
-                }
-            }
-        }
-
-        // 尝试使用属性
-        if (element.src) {
-            // 从src中提取关键部分
-            const srcPath = new URL(element.src, location.href).pathname;
-            const srcMatch = srcPath.match(/\/([^\/]+?)(\.|\?|$)/);
-            if (srcMatch) {
-                const selector = `${element.tagName.toLowerCase()}[src*="${srcMatch[1]}"]`;
-                if (document.querySelectorAll(selector).length === 1) {
-                    return selector;
+                try {
+                    if (document.querySelectorAll(selector).length === 1) {
+                        return selector;
+                    }
+                } catch {
+                    // 忽略非法选择器
                 }
             }
         }
@@ -356,14 +363,16 @@
             let selector = current.tagName.toLowerCase();
 
             if (current.id) {
-                path.unshift(`#${current.id}`);
+                path.unshift(`#${CSS.escape(current.id)}`);
                 break;
             }
 
-            if (current.className) {
-                const classes = current.className.toString().trim().split(/\s+/).slice(0, 2);
-                if (classes.length > 0 && classes[0]) {
-                    selector += '.' + classes.filter(c => c && !c.includes(':')).join('.');
+            const currentClassName = getElementClassName(current);
+            if (currentClassName) {
+                const classes = currentClassName.trim().split(/\s+/).slice(0, 2);
+                const validClasses = classes.filter(c => c && !c.includes(':')).map(c => CSS.escape(c));
+                if (validClasses.length > 0) {
+                    selector += '.' + validClasses.join('.');
                 }
             }
 

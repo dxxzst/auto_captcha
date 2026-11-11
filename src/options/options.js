@@ -183,21 +183,21 @@ async function loadConfigs() {
     }
 
     elements.configList.innerHTML = configs.map(config => `
-    <div class="config-item ${config.id === activeId ? 'active' : ''}" data-id="${config.id}">
+    <div class="config-item ${config.id === activeId ? 'active' : ''}" data-id="${escapeHtml(config.id)}">
       <div class="config-item-header">
         <div class="config-item-info">
           <span class="config-item-name">${escapeHtml(config.name)}</span>
           <span class="config-item-type">${getApiTypeLabel(config.type)}</span>
         </div>
         <div class="config-item-actions">
-          ${config.id === activeId ? '<span class="active-badge">当前使用</span>' : `<button class="btn btn-text btn-activate" data-id="${config.id}">启用</button>`}
-          <button class="icon-btn btn-edit" data-id="${config.id}" title="编辑">
+          ${config.id === activeId ? '<span class="active-badge">当前使用</span>' : `<button class="btn btn-text btn-activate" data-id="${escapeHtml(config.id)}">启用</button>`}
+          <button class="icon-btn btn-edit" data-id="${escapeHtml(config.id)}" title="编辑">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
               <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
             </svg>
           </button>
-          <button class="icon-btn btn-delete" data-id="${config.id}" title="删除">
+          <button class="icon-btn btn-delete" data-id="${escapeHtml(config.id)}" title="删除">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polyline points="3 6 5 6 21 6"/>
               <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
@@ -218,7 +218,7 @@ async function loadConfigs() {
             <line x1="2" y1="12" x2="22" y2="12"/>
             <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/>
           </svg>
-          ${truncateUrl(config.baseUrl)}
+          ${escapeHtml(truncateUrl(config.baseUrl))}
         </span>
       </div>
     </div>
@@ -514,7 +514,7 @@ async function loadHistory() {
         <span class="history-status">${record.success ? '成功' : '失败'}</span>
       </div>
       <div class="history-item-meta">
-        <span>${record.configName}</span>
+        <span>${escapeHtml(record.configName || '')}</span>
         <span>${formatTime(record.timestamp)}</span>
         <span>${record.elapsed}ms</span>
       </div>
@@ -644,6 +644,10 @@ function formatTime(timestamp) {
  * 导出配置
  */
 async function exportConfigs() {
+    if (!confirm('导出的配置文件将包含解密后的明文 API 密钥，请妥善保管导出文件，切勿公开分享。\n\n是否继续导出？')) {
+        return;
+    }
+
     try {
         elements.btnExportConfig.disabled = true;
         elements.btnExportConfig.innerHTML = `

@@ -247,22 +247,17 @@ async function manualSelect() {
             throw new Error('无法获取当前标签页');
         }
 
-        // 关闭popup以便用户在页面上选择
-        // 发送消息启动选择器
-        await chrome.tabs.sendMessage(tab.id, { action: 'startPicker' });
+        // 发送消息启动选择器（内容脚本会在用户点击后直接保存网站规则）
+        const response = await chrome.tabs.sendMessage(tab.id, { action: 'startPicker' });
 
-        // 监听选择完成的消息
-        chrome.runtime.onMessage.addListener(function handler(message) {
-            if (message.action === 'pickerResult') {
-                chrome.runtime.onMessage.removeListener(handler);
-                handlePickerResult(message);
-            }
-        });
+        if (!response || !response.success) {
+            throw new Error(response?.error || '启动选择器失败');
+        }
 
         // 提示用户
         showSuccess('请在页面上点击验证码元素');
 
-        // 关闭popup让用户操作
+        // 关闭popup让用户直接在网页上操作
         window.close();
 
     } catch (error) {
@@ -270,30 +265,6 @@ async function manualSelect() {
         setStatus('idle', '就绪');
         elements.btnManual.disabled = false;
     }
-}
-
-/**
- * 处理选择器结果
- */
-async function handlePickerResult(result) {
-    if (result.success) {
-        // 保存网站规则
-        await chrome.runtime.sendMessage({
-            action: 'saveSiteRule',
-            hostname: result.hostname,
-            rule: {
-                selector: result.selector,
-                info: result.info
-            }
-        });
-
-        showSuccess('已保存网站规则');
-        currentCaptcha = { id: 'manual-selected' };
-        elements.btnRecognize.disabled = false;
-    }
-
-    setStatus('idle', '就绪');
-    elements.btnManual.disabled = false;
 }
 
 /**

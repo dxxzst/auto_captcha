@@ -3,7 +3,37 @@
  * 自动检测网页中的验证码图片元素
  */
 
-import * as logger from '../utils/logger.js';
+(function () {
+    'use strict';
+
+    const logger = {
+        debug: (msg, ...args) => {
+            if (window.__captchaDebugMode) console.log('[AI Captcha]', msg, ...args);
+        },
+        info: (msg, ...args) => {
+            if (window.__captchaDebugMode) console.log('[AI Captcha]', msg, ...args);
+        },
+        warn: (msg, ...args) => {
+            if (window.__captchaDebugMode) console.warn('[AI Captcha]', msg, ...args);
+        },
+        error: (msg, ...args) => {
+            console.error('[AI Captcha]', msg, ...args);
+        }
+    };
+
+    /**
+     * 安全获取元素的类名字符串（兼容 SVGElement 的 SVGAnimatedString）
+     * @param {Element} element
+     * @returns {string}
+     */
+    function getElementClassName(element) {
+        if (!element) return '';
+        if (typeof element.className === 'string') return element.className;
+        if (element.className && typeof element.className.baseVal === 'string') {
+            return element.className.baseVal;
+        }
+        return element.getAttribute?.('class') || '';
+    }
 
 // 验证码元素特征
 const CAPTCHA_PATTERNS = {
@@ -40,7 +70,7 @@ const CAPTCHA_PATTERNS = {
 /**
  * 验证码检测器类
  */
-export class CaptchaDetector {
+class CaptchaDetector {
     constructor() {
         this.detectedCaptchas = [];
         this.observers = [];
@@ -280,7 +310,7 @@ export class CaptchaDetector {
      * @returns {boolean}
      */
     matchesKeywords(element) {
-        const className = (element.className || '').toLowerCase();
+        const className = getElementClassName(element).toLowerCase();
         const id = (element.id || '').toLowerCase();
 
         const matchClass = CAPTCHA_PATTERNS.classKeywords.some(
@@ -432,7 +462,7 @@ export class CaptchaDetector {
         const name = (input.name || '').toLowerCase();
         const id = (input.id || '').toLowerCase();
         const placeholder = (input.placeholder || '').toLowerCase();
-        const className = (input.className || '').toLowerCase();
+        const className = getElementClassName(input).toLowerCase();
 
         return CAPTCHA_PATTERNS.inputKeywords.some(keyword =>
             name.includes(keyword) ||
@@ -505,48 +535,161 @@ export class CaptchaDetector {
      * @returns {Promise<string>}
      */
     async captureImgElement(img) {
+        // 首先确保图片已完全加载
+        await this.waitForImageLoad(img);
+
         return new Promise((resolve, reject) => {
-            // 如果是跨域图片，需要特殊处理
-            const canvas = document.createElement('canvas');
-            const ctx = canvas.getContext('2d');
+            try {
+                // 方法1：直接从页面上已渲染的img元素绘制到canvas
+                // 这样不会重新请求URL，避免动态验证码因二次请求而刷新
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
 
-            // 创建新图片以处理跨域
-            const newImg = new Image();
-            newImg.crossOrigin = 'anonymous';
+                // 使用图片的实际渲染尺寸或原始尺寸
+                const width = img.naturalWidth || img.width;
+                const height = img.naturalHeight || img.height;
 
-            newImg.onload = () => {
-                canvas.width = newImg.naturalWidth || newImg.width;
-                canvas.height = newImg.naturalHeight || newImg.height;
-                ctx.drawImage(newImg, 0, 0);
+                if (width === 0 || height === 0) {
+                    reject(new Error('图片尺寸为0，可能未加载完成'));
+                    return;
+                }
+
+                canvas.width = width;
+                canvas.height = height;
+
+                // 直接绘制页面上的img元素
+                ctx.drawImage(img, 0, 0, width, height);
 
                 try {
                     const dataUrl = canvas.toDataURL('image/png');
-                    resolve(dataUrl);
-                } catch (error) {
-                    // 如果跨域失败，尝试直接返回src
-                    if (img.src.startsWith('data:')) {
-                        resolve(img.src);
-                    } else {
-                        reject(new Error('无法捕获跨域图片'));
+
+                    // 检查是否成功获取了图像数据
+                    if (dataUrl === 'data:,') {
+                        throw new Error('获取到空白图像');
                     }
+
+                    logger.info('直接从页面img元素捕获成功', { width, height });
+                    resolve(dataUrl);
+                } catch (securityError) {
+                    // 如果因为跨域安全策略无法直接绘制，尝试备用方案
+                    logger.warn('直接绘制失败，尝试备用方案', securityError.message);
+
+                    // 备用方案：如果src是data URL，直接使用
+                    if (img.src && img.src.startsWith('data:')) {
+                        logger.info('使用data URL');
+                        resolve(img.src);
+                        return;
+                    }
+
+                    // 备用方案2：尝试按显示尺寸绘制或CORS加载
+                    this.captureElementAsScreenshot(img)
+                        .then(resolve)
+                        .catch(() => {
+                            reject(new Error('无法捕获跨域图片，请尝试手动截图'));
+                        });
                 }
+            } catch (error) {
+                logger.error('图片捕获失败', error);
+                reject(error);
+            }
+        });
+    }
+
+    /**
+     * 等待图片加载完成（使用 addEventListener 避免覆盖宿主页面的 onload/onerror）
+     * @param {HTMLImageElement} img
+     * @returns {Promise<void>}
+     */
+    async waitForImageLoad(img) {
+        // 如果图片已经加载完成
+        if (img.complete && img.naturalWidth > 0) {
+            return Promise.resolve();
+        }
+
+        // 如果是data URL，直接返回
+        if (img.src && img.src.startsWith('data:')) {
+            return Promise.resolve();
+        }
+
+        logger.info('等待图片加载完成...');
+
+        return new Promise((resolve, reject) => {
+            let interval = null;
+            const cleanup = () => {
+                if (interval) clearInterval(interval);
+                clearTimeout(timeout);
+                img.removeEventListener('load', onLoad);
+                img.removeEventListener('error', onError);
             };
 
-            newImg.onerror = () => {
-                // 尝试使用原始src
-                if (img.src.startsWith('data:')) {
-                    resolve(img.src);
+            const onLoad = () => {
+                cleanup();
+                logger.info('图片加载完成');
+                resolve();
+            };
+
+            const onError = () => {
+                cleanup();
+                reject(new Error('图片加载失败'));
+            };
+
+            const timeout = setTimeout(() => {
+                cleanup();
+                if (img.complete && img.naturalWidth > 0) {
+                    resolve();
                 } else {
-                    reject(new Error('图片加载失败'));
+                    reject(new Error('图片加载超时'));
                 }
-            };
+            }, 5000);
 
-            // 添加时间戳避免缓存
-            const srcWithTimestamp = img.src.includes('?')
-                ? `${img.src}&_t=${Date.now()}`
-                : `${img.src}?_t=${Date.now()}`;
+            img.addEventListener('load', onLoad, { once: true });
+            img.addEventListener('error', onError, { once: true });
 
-            newImg.src = srcWithTimestamp;
+            // 如果图片已经在加载过程中完成了
+            if (img.complete && img.naturalWidth > 0) {
+                cleanup();
+                resolve();
+                return;
+            }
+
+            // 定期检查（有些情况下load事件可能已错过）
+            interval = setInterval(() => {
+                if (img.complete && img.naturalWidth > 0) {
+                    cleanup();
+                    resolve();
+                }
+            }, 100);
+        });
+    }
+
+    /**
+     * 使用屏幕截图方式捕获元素（备用方案）
+     * @param {Element} element
+     * @returns {Promise<string>}
+     */
+    async captureElementAsScreenshot(element) {
+        return new Promise((resolve, reject) => {
+            try {
+                const rect = element.getBoundingClientRect();
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+
+                // 使用元素的显示尺寸
+                canvas.width = rect.width;
+                canvas.height = rect.height;
+
+                // 尝试直接绘制
+                ctx.drawImage(element, 0, 0, rect.width, rect.height);
+
+                const dataUrl = canvas.toDataURL('image/png');
+                if (dataUrl && dataUrl !== 'data:,') {
+                    resolve(dataUrl);
+                } else {
+                    reject(new Error('截图失败'));
+                }
+            } catch (error) {
+                reject(error);
+            }
         });
     }
 
@@ -614,9 +757,9 @@ export class CaptchaDetector {
      * @param {object} captchaInfo - 验证码信息
      */
     highlight(captchaInfo) {
-        const element = captchaInfo.element;
-        element.style.outline = '3px solid #4CAF50';
-        element.style.outlineOffset = '2px';
+        if (captchaInfo && captchaInfo.element) {
+            captchaInfo.element.setAttribute('data-captcha-highlight', 'true');
+        }
     }
 
     /**
@@ -624,9 +767,9 @@ export class CaptchaDetector {
      * @param {object} captchaInfo - 验证码信息
      */
     unhighlight(captchaInfo) {
-        const element = captchaInfo.element;
-        element.style.outline = '';
-        element.style.outlineOffset = '';
+        if (captchaInfo && captchaInfo.element) {
+            captchaInfo.element.removeAttribute('data-captcha-highlight');
+        }
     }
 
     /**
@@ -652,4 +795,5 @@ export class CaptchaDetector {
     }
 }
 
-export default CaptchaDetector;
+    window.__CaptchaDetector = CaptchaDetector;
+})();

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "AI Captcha Solver",
+  "name": "__MSG_extension_name__",
   "version": "1.0.0",
-  "description": "使用AI大模型自动识别和填充验证码",
+  "description": "__MSG_extension_description__",
   "default_locale": "zh_CN",
   
   "icons": {
@@ -41,7 +41,12 @@
   "content_scripts": [
     {
       "matches": ["<all_urls>"],
-      "js": ["src/content/content.js"],
+      "js": [
+        "src/content/captcha-detector.js",
+        "src/content/auto-fill.js",
+        "src/content/element-picker.js",
+        "src/content/content.js"
+      ],
       "css": ["styles/content.css"],
       "run_at": "document_idle"
     }

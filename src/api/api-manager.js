@@ -114,6 +114,7 @@ export class ApiManager {
      */
     async recognize(imageData, options = {}) {
         const startTime = Date.now();
+        let activeConfigName = '未知';
 
         try {
             // 获取活跃配置
@@ -123,6 +124,7 @@ export class ApiManager {
                 throw new Error('请先配置API');
             }
 
+            activeConfigName = config.name || '未知';
             logger.info('开始识别验证码', { configName: config.name });
 
             // 获取设置
@@ -144,7 +146,7 @@ export class ApiManager {
                     logger.debug(`尝试第 ${attempt + 1} 次识别`);
 
                     const result = await this.executeWithTimeout(
-                        adapter.recognize(imageData, prompt),
+                        ({ signal }) => adapter.recognize(imageData, prompt, { signal }),
                         timeout
                     );
 
@@ -187,7 +189,7 @@ export class ApiManager {
             // 记录失败
             await storage.updateStats(false, elapsed);
             await storage.addHistory({
-                configName: (await storage.getActiveConfig())?.name || '未知',
+                configName: activeConfigName,
                 result: error.message,
                 success: false,
                 elapsed
@@ -231,7 +233,7 @@ export class ApiManager {
 
             // 发送测试请求
             const result = await this.executeWithTimeout(
-                adapter.testConnection(),
+                ({ signal }) => adapter.testConnection({ signal }),
                 30000
             );
 
@@ -258,14 +260,20 @@ export class ApiManager {
     }
 
     /**
-     * 带超时的执行
-     * @param {Promise} promise - 要执行的Promise
+     * 带超时的执行（支持AbortController中断底层请求）
+     * @param {Function|Promise} taskOrPromise - 接收 { signal } 的函数或 Promise
      * @param {number} timeout - 超时时间（毫秒）
      * @returns {Promise}
      */
-    executeWithTimeout(promise, timeout) {
+    executeWithTimeout(taskOrPromise, timeout) {
+        const controller = new AbortController();
+        const promise = typeof taskOrPromise === 'function'
+            ? taskOrPromise({ signal: controller.signal })
+            : taskOrPromise;
+
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
+                controller.abort();
                 reject(new Error(`请求超时 (${timeout}ms)`));
             }, timeout);
 
@@ -276,7 +284,11 @@ export class ApiManager {
                 })
                 .catch((error) => {
                     clearTimeout(timer);
-                    reject(error);
+                    if (error?.name === 'AbortError') {
+                        reject(new Error(`请求超时 (${timeout}ms)`));
+                    } else {
+                        reject(error);
+                    }
                 });
         });
     }

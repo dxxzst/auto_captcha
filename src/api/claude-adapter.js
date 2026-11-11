@@ -60,9 +60,10 @@ export class ClaudeAdapter {
      * 识别验证码
      * @param {string} imageData - Base64编码的图像数据
      * @param {string} prompt - 识别提示词
+     * @param {object} options - 请求选项（如 signal）
      * @returns {Promise<object>} - 识别结果
      */
-    async recognize(imageData, prompt) {
+    async recognize(imageData, prompt, options = {}) {
         logger.debug('Claude适配器开始识别');
 
         // 处理图像数据 - 提取 base64 和 media_type
@@ -111,7 +112,8 @@ export class ClaudeAdapter {
         const response = await fetch(url, {
             method: 'POST',
             headers: this.buildHeaders(),
-            body: JSON.stringify(requestBody)
+            body: JSON.stringify(requestBody),
+            signal: options.signal
         });
 
         if (!response.ok) {
@@ -144,9 +146,10 @@ export class ClaudeAdapter {
 
     /**
      * 测试连接
+     * @param {object} options - 请求选项（如 signal）
      * @returns {Promise<object>}
      */
-    async testConnection() {
+    async testConnection(options = {}) {
         logger.debug('Claude适配器测试连接');
 
         const requestBody = {
@@ -167,7 +170,8 @@ export class ClaudeAdapter {
         const response = await fetch(url, {
             method: 'POST',
             headers: this.buildHeaders(),
-            body: JSON.stringify(requestBody)
+            body: JSON.stringify(requestBody),
+            signal: options.signal
         });
 
         if (!response.ok) {

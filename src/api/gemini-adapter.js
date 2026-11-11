@@ -34,12 +34,33 @@ export class GeminiAdapter {
     }
 
     /**
+     * 构建请求头（使用 x-goog-api-key 请求头传递密钥，避免在URL中暴露）
+     * @returns {object}
+     */
+    buildHeaders() {
+        const headers = {
+            'Content-Type': 'application/json'
+        };
+
+        if (this.config.apiKey) {
+            headers['x-goog-api-key'] = this.config.apiKey;
+        }
+
+        if (this.config.customHeaders) {
+            Object.assign(headers, this.config.customHeaders);
+        }
+
+        return headers;
+    }
+
+    /**
      * 识别验证码
      * @param {string} imageData - Base64编码的图像数据
      * @param {string} prompt - 识别提示词
+     * @param {object} options - 请求选项（如 signal）
      * @returns {Promise<object>} - 识别结果
      */
-    async recognize(imageData, prompt) {
+    async recognize(imageData, prompt, options = {}) {
         logger.debug('Gemini适配器开始识别');
 
         // 处理图像数据
@@ -72,7 +93,7 @@ export class GeminiAdapter {
             ]
         };
 
-        const url = `${this.config.baseUrl}/models/${this.config.model}:generateContent?key=${this.config.apiKey}`;
+        const url = `${this.config.baseUrl}/models/${this.config.model}:generateContent`;
 
         logger.debug('请求配置', {
             model: this.config.model,
@@ -81,10 +102,9 @@ export class GeminiAdapter {
 
         const response = await fetch(url, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(requestBody)
+            headers: this.buildHeaders(),
+            body: JSON.stringify(requestBody),
+            signal: options.signal
         });
 
         if (!response.ok) {
@@ -126,9 +146,10 @@ export class GeminiAdapter {
 
     /**
      * 测试连接
+     * @param {object} options - 请求选项（如 signal）
      * @returns {Promise<object>}
      */
-    async testConnection() {
+    async testConnection(options = {}) {
         logger.debug('Gemini适配器测试连接');
 
         const requestBody = {
@@ -143,14 +164,13 @@ export class GeminiAdapter {
             ]
         };
 
-        const url = `${this.config.baseUrl}/models/${this.config.model}:generateContent?key=${this.config.apiKey}`;
+        const url = `${this.config.baseUrl}/models/${this.config.model}:generateContent`;
 
         const response = await fetch(url, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json'
-            },
-            body: JSON.stringify(requestBody)
+            headers: this.buildHeaders(),
+            body: JSON.stringify(requestBody),
+            signal: options.signal
         });
 
         if (!response.ok) {
