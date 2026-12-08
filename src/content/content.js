@@ -56,6 +56,7 @@
     const autoFill = new AutoFill();
     let currentCaptcha = null;
     let isProcessing = false;
+    let ruleAutoSolveToken = 0; // 规则自动识别代次令牌，防止旧流程在新页面/新规则后继续触发识别
 
     async function init() {
         // 初始化调试模式设置
@@ -73,13 +74,19 @@
     }
 
     /**
-     * 检查并应用网站规则
+     * 检查并应用网站规则（规则匹配后等待验证码元素出现，再自动识别）
      */
     async function checkAndApplySiteRule() {
+        const token = ++ruleAutoSolveToken;
         try {
             // 获取设置
             const settingsResponse = await chrome.runtime.sendMessage({ action: 'getSettings' });
             const settings = settingsResponse.success ? settingsResponse.settings : {};
+
+            // 仅当启用"当匹配到网站规则时自动识别"才需要等待元素并自动识别
+            if (!settings.autoSolveOnRule) {
+                return;
+            }
 
             // 获取网站规则
             const ruleResponse = await chrome.runtime.sendMessage({
@@ -89,26 +96,49 @@
 
             if (ruleResponse.success && ruleResponse.rule) {
                 logger.info('发现网站规则', ruleResponse.rule);
-                
-                // 应用规则
+
+                // 等待规则匹配元素出现（验证码常为异步加载，页面刷新场景必须能等到）
+                const element = await waitForRuleElement(ruleResponse.rule.selector);
+                if (token !== ruleAutoSolveToken) {
+                    return; // 已被新一轮检查取代
+                }
+                if (!element) {
+                    logger.warn('等待验证码元素超时，放弃本轮自动识别');
+                    return;
+                }
+
+                // 元素就绪后应用规则（handleApplySiteRule 会再次校验可见性）
                 await handleApplySiteRule(ruleResponse.rule.selector, async (result) => {
-                    if (result.success && settings.autoSolveOnRule) {
+                    if (token !== ruleAutoSolveToken) {
+                        return;
+                    }
+                    if (result.success) {
                         logger.info('自动识别已启用，开始识别...');
-                        
+
                         // 稍微延迟以确保高亮效果可见
                         setTimeout(() => {
+                            if (token !== ruleAutoSolveToken) {
+                                return;
+                            }
                             handleRecognize(result.captcha.id, (response) => {
+                                if (token !== ruleAutoSolveToken) {
+                                    return;
+                                }
                                 if (response && response.success && response.text) {
                                     logger.info('自动识别成功:', response.text);
-                                    
-                                    // 自动填充
-                                    handleFill(response.text, { autoSubmit: settings.autoSubmit }, (fillResult) => {
-                                        if (fillResult && fillResult.success) {
-                                            logger.info('自动填充完成');
-                                        } else {
-                                            logger.error('自动填充失败:', fillResult ? fillResult.error : '未知错误');
-                                        }
-                                    });
+
+                                    // 自动填充（受"启用自动填充"开关控制）
+                                    if (settings.autoFill) {
+                                        handleFill(response.text, { autoSubmit: settings.autoSubmit }, (fillResult) => {
+                                            if (fillResult && fillResult.success) {
+                                                logger.info('自动填充完成');
+                                            } else {
+                                                logger.error('自动填充失败:', fillResult ? fillResult.error : '未知错误');
+                                            }
+                                        });
+                                    } else {
+                                        logger.info('自动填充未启用，跳过填充');
+                                    }
                                 } else {
                                     logger.error('自动识别失败:', response ? response.error : '未知错误');
                                 }
@@ -120,6 +150,72 @@
         } catch (error) {
             logger.error('检查网站规则失败', error);
         }
+    }
+
+    /**
+     * 等待规则匹配元素出现（轮询 + MutationObserver，总超时 20 秒）
+     * 元素存在且可见即返回；超时或页面切换返回 null。
+     * @param {string} selector - 规则选择器
+     * @returns {Promise<Element|null>}
+     */
+    async function waitForRuleElement(selector) {
+        const timeoutMs = 20000;
+        const deadline = Date.now() + timeoutMs;
+        let observer = null;
+        let interval = null;
+
+        const cleanup = () => {
+            observer.disconnect();
+            clearInterval(interval);
+        };
+
+        const tryFind = () => {
+            const element = document.querySelector(selector);
+            if (element && detector.isVisible(element)) {
+                return element;
+            }
+            return null;
+        };
+
+        // 先做一次立即检查
+        const immediate = tryFind();
+        if (immediate) {
+            return immediate;
+        }
+
+        return new Promise((resolve) => {
+            let settled = false;
+            const finish = (value) => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve(value);
+            };
+
+            observer = new MutationObserver(() => {
+                const element = tryFind();
+                if (element) {
+                    finish(element);
+                }
+            });
+            observer.observe(document.documentElement, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ['style', 'class', 'hidden']
+            });
+
+            interval = setInterval(() => {
+                const element = tryFind();
+                if (element) {
+                    finish(element);
+                    return;
+                }
+                if (Date.now() >= deadline) {
+                    finish(null);
+                }
+            }, 500);
+        });
     }
 
     function handleMessage(message, sender, sendResponse) {
