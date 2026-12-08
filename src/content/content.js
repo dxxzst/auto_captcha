@@ -8,6 +8,7 @@
 
     // ==================== 日志模块 ====================
     let debugMode = false;
+    let ruleRecognition = null;
 
     // 初始化时从 storage 读取 debugMode 设置
     async function initDebugMode() {
@@ -23,11 +24,13 @@
         }
     }
 
-    // 监听设置变更，动态同步调试模式
+    // 关闭自动识别后，即使重新打开也不恢复旧任务。
     if (chrome.storage && chrome.storage.onChanged) {
         chrome.storage.onChanged.addListener((changes, areaName) => {
-            if (areaName === 'local' && changes.settings?.newValue) {
-                debugMode = !!changes.settings.newValue.debugMode;
+            if (areaName === 'local' && changes.settings) {
+                const settings = changes.settings.newValue;
+                if (!settings?.autoSolveOnRule) ruleRecognition?.abort();
+                debugMode = !!settings?.debugMode;
                 window.__captchaDebugMode = debugMode;
             }
         });
@@ -56,7 +59,6 @@
     const autoFill = new AutoFill();
     let currentCaptcha = null;
     let isProcessing = false;
-    let ruleAutoSolveToken = 0; // 规则自动识别代次令牌，防止旧流程在新页面/新规则后继续触发识别
 
     async function init() {
         // 初始化调试模式设置
@@ -73,96 +75,38 @@
         }, 1000);
     }
 
-    /**
-     * 检查并应用网站规则（规则匹配后等待验证码元素出现，再自动识别）
-     */
+    async function getRuleSettings() {
+        const response = await chrome.runtime.sendMessage({ action: 'getSettings' });
+        if (!response?.success || !response.settings) throw new Error('无法读取自动识别设置');
+        return response.settings;
+    }
+
     async function checkAndApplySiteRule() {
-        const token = ++ruleAutoSolveToken;
+        ruleRecognition?.abort();
+        ruleRecognition = new AbortController();
+        const { signal } = ruleRecognition;
         try {
-            // 获取设置
-            const settingsResponse = await chrome.runtime.sendMessage({ action: 'getSettings' });
-            const settings = settingsResponse.success ? settingsResponse.settings : {};
-
-            // 仅当启用"当匹配到网站规则时自动识别"才需要等待元素并自动识别
-            if (!settings.autoSolveOnRule) {
-                return;
-            }
-
-            // 获取网站规则
             const ruleResponse = await chrome.runtime.sendMessage({
                 action: 'getSiteRule',
                 hostname: location.hostname
             });
+            if (!ruleResponse.success || !ruleResponse.rule) return;
 
-            if (ruleResponse.success && ruleResponse.rule) {
-                logger.info('发现网站规则', ruleResponse.rule);
+            const { selector } = ruleResponse.rule;
+            const settings = await getRuleSettings();
+            if (!await waitForRuleElement(selector)) return;
+            const selection = await handleApplySiteRule(selector);
+            if (!selection.success || !settings.autoSolveOnRule || signal.aborted) return;
 
-                // 等待规则匹配元素出现（验证码常为异步加载，页面刷新场景必须能等到）
-                const element = await waitForRuleElement(ruleResponse.rule.selector);
-                if (token !== ruleAutoSolveToken) {
-                    return; // 已被新一轮检查取代
-                }
-                if (!element) {
-                    logger.warn('等待验证码元素超时，放弃本轮自动识别');
-                    return;
-                }
+            const target = currentCaptcha;
+            await new Promise(resolve => setTimeout(resolve, 500));
+            if (signal.aborted || currentCaptcha !== target) return;
+            const result = await handleRecognize(target.id, signal);
+            if (signal.aborted || !result.success || !result.text) return;
 
-                // 元素就绪后应用规则（handleApplySiteRule 会再次校验可见性）
-                await handleApplySiteRule(ruleResponse.rule.selector, async (result) => {
-                    if (token !== ruleAutoSolveToken) {
-                        return;
-                    }
-                    if (result.success) {
-                        logger.info('自动识别已启用，开始识别...');
-
-                        // 稍微延迟以确保高亮效果可见
-                        setTimeout(() => {
-                            if (token !== ruleAutoSolveToken) {
-                                return;
-                            }
-                            handleRecognize(result.captcha.id, async (response) => {
-                                if (token !== ruleAutoSolveToken) {
-                                    return;
-                                }
-                                if (response && response.success && response.text) {
-                                    logger.info('自动识别成功:', response.text);
-
-                                    let freshSettings;
-                                    try {
-                                        const freshResp = await chrome.runtime.sendMessage({ action: 'getSettings' });
-                                        if (!freshResp || !freshResp.success || !freshResp.settings) {
-                                            throw new Error('未获取到最新设置');
-                                        }
-                                        freshSettings = freshResp.settings;
-                                    } catch (error) {
-                                        logger.error('重读设置失败，跳过自动填充', error);
-                                        return;
-                                    }
-
-                                    if (token !== ruleAutoSolveToken) {
-                                        return;
-                                    }
-
-                                    // 自动填充（受"启用自动填充"开关控制）
-                                    if (freshSettings.autoFill) {
-                                        handleFill(response.text, { autoSubmit: freshSettings.autoSubmit }, (fillResult) => {
-                                            if (fillResult && fillResult.success) {
-                                                logger.info('自动填充完成');
-                                            } else {
-                                                logger.error('自动填充失败:', fillResult ? fillResult.error : '未知错误');
-                                            }
-                                        });
-                                    } else {
-                                        logger.info('自动填充未启用，跳过填充');
-                                    }
-                                } else {
-                                    logger.error('自动识别失败:', response ? response.error : '未知错误');
-                                }
-                            });
-                        }, 500);
-                    }
-                });
-            }
+            const latest = await getRuleSettings();
+            if (signal.aborted || currentCaptcha !== target || !latest.autoSolveOnRule || !latest.autoFill) return;
+            await autoFill.fill(target.inputElement, result.text, { autoSubmit: latest.autoSubmit, signal });
         } catch (error) {
             logger.error('检查网站规则失败', error);
         }
@@ -242,7 +186,7 @@
                 handleScan(sendResponse);
                 return true;
             case 'recognize':
-                handleRecognize(message.captchaId, sendResponse);
+                handleRecognize(message.captchaId).then(sendResponse);
                 return true;
             case 'fill':
                 handleFill(message.text, message.options, sendResponse);
@@ -260,7 +204,7 @@
                 handleStartPicker(sendResponse);
                 return true;
             case 'applySiteRule':
-                handleApplySiteRule(message.selector, sendResponse);
+                handleApplySiteRule(message.selector).then(sendResponse);
                 return true;
             default:
                 sendResponse({ success: false, error: '未知操作' });
@@ -288,10 +232,9 @@
         }
     }
 
-    async function handleRecognize(captchaId, sendResponse) {
+    async function handleRecognize(captchaId, signal) {
         if (isProcessing) {
-            sendResponse({ success: false, error: '正在处理中' });
-            return;
+            return { success: false, error: '正在处理中' };
         }
 
         isProcessing = true;
@@ -348,6 +291,10 @@
                 `);
             }
 
+            if (signal && (!(await getRuleSettings()).autoSolveOnRule || signal.aborted)) {
+                detector.unhighlight(captcha);
+                return { success: false, error: '自动识别已关闭' };
+            }
             const response = await chrome.runtime.sendMessage({
                 action: 'recognizeCaptcha',
                 imageData: imageData
@@ -356,19 +303,18 @@
             detector.unhighlight(captcha);
 
             if (response.success) {
-                sendResponse({
+                return {
                     success: true, text: response.text,
                     elapsed: response.elapsed, captchaId: captcha.id
-                });
-            } else {
-                sendResponse({ success: false, error: response.error });
+                };
             }
+            return { success: false, error: response.error };
         } catch (error) {
             logger.error('识别失败', error);
             if (currentCaptcha) {
                 detector.unhighlight(currentCaptcha);
             }
-            sendResponse({ success: false, error: error.message });
+            return { success: false, error: error.message };
         } finally {
             isProcessing = false;
         }
@@ -664,7 +610,7 @@
 
         toast.innerHTML = `
             <span style="font-size: 18px;">✅</span>
-            <span>验证码规则已保存！下次访问将自动识别</span>
+            <span>验证码规则已保存，下次访问时会自动定位</span>
         `;
 
         // 添加动画样式
@@ -690,13 +636,12 @@
     /**
      * 应用网站规则选择元素
      */
-    async function handleApplySiteRule(selector, sendResponse) {
+    async function handleApplySiteRule(selector) {
         try {
             const element = document.querySelector(selector);
 
             if (!element) {
-                sendResponse({ success: false, error: '未找到匹配元素' });
-                return;
+                return { success: false, error: '未找到匹配元素' };
             }
 
             // 如果是图片元素，等待加载完成
@@ -708,8 +653,7 @@
 
             // 确保元素可见
             if (rect.width === 0 || rect.height === 0) {
-                sendResponse({ success: false, error: '元素不可见' });
-                return;
+                return { success: false, error: '元素不可见' };
             }
 
             currentCaptcha = {
@@ -729,17 +673,17 @@
 
             setTimeout(() => detector.unhighlight(currentCaptcha), 2000);
 
-            sendResponse({
+            return {
                 success: true,
                 captcha: {
                     id: currentCaptcha.id,
                     type: currentCaptcha.type,
                     confidence: 100
                 }
-            });
+            };
         } catch (error) {
             logger.error('应用规则失败', error);
-            sendResponse({ success: false, error: error.message });
+            return { success: false, error: error.message };
         }
     }
 

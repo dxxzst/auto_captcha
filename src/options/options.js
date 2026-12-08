@@ -15,6 +15,7 @@ const elements = {};
  * 初始化
  */
 async function init() {
+    document.getElementById('extension-version').textContent = `v${chrome.runtime.getManifest().version}`;
     cacheElements();
     bindEvents();
     await loadData();

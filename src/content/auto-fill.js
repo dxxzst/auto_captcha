@@ -39,7 +39,8 @@ class AutoFill {
     async fill(inputElement, text, options = {}) {
         const {
             simulate = true,  // 是否模拟用户输入
-            autoSubmit = false  // 是否自动提交
+            autoSubmit = false, // 是否自动提交
+            signal
         } = options;
 
         try {
@@ -49,6 +50,7 @@ class AutoFill {
                 throw new Error('未找到输入框');
             }
 
+            if (signal?.aborted) return false;
             // 聚焦输入框
             inputElement.focus();
 
@@ -58,7 +60,8 @@ class AutoFill {
 
             if (simulate) {
                 // 模拟逐字输入
-                await this.simulateTyping(inputElement, text);
+                await this.simulateTyping(inputElement, text, signal);
+                if (signal?.aborted) return false;
             } else {
                 // 直接设置值
                 inputElement.value = text;
@@ -90,8 +93,9 @@ class AutoFill {
      * @param {HTMLInputElement} input - 输入框
      * @param {string} text - 文本
      */
-    async simulateTyping(input, text) {
+    async simulateTyping(input, text, signal) {
         for (const char of text) {
+            if (signal?.aborted) return;
             // 触发keydown
             this.dispatchKeyEvent(input, 'keydown', char);
 
@@ -108,6 +112,7 @@ class AutoFill {
             await this.delay(50 + Math.random() * 100);
         }
 
+        if (signal?.aborted) return;
         // 触发change事件
         this.dispatchEvent(input, 'change');
 

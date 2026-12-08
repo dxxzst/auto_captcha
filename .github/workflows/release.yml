@@ -1,0 +1,56 @@
+name: Publish extension
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify release version
+        shell: pwsh
+        run: |
+          $version = (Get-Content -Raw manifest.json | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Tag $env:GITHUB_REF_NAME does not match manifest version $version"
+          }
+
+      - name: Test extension
+        run: node --test tests/site-rule.test.cjs
+
+      - name: Package extension
+        shell: pwsh
+        run: |
+          git archive --format=zip --output="auto_captcha-$env:GITHUB_REF_NAME.zip" HEAD -- manifest.json _locales icons src styles
+
+      - name: Publish ZIP and release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          asset="auto_captcha-$tag.zip"
+          if release=$(gh release view "$tag" --json isDraft); then
+            if [[ $(jq -r '.isDraft' <<< "$release") == true ]]; then
+              gh release upload "$tag" "$asset" --clobber
+              gh release edit "$tag" --draft=false
+            else
+              gh release download "$tag" --pattern "$asset" --output - | cmp - "$asset"
+            fi
+          else
+            gh release create "$tag" "$asset" --verify-tag --title "$tag" --generate-notes
+          fi
