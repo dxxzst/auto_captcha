@@ -120,16 +120,32 @@
                             if (token !== ruleAutoSolveToken) {
                                 return;
                             }
-                            handleRecognize(result.captcha.id, (response) => {
+                            handleRecognize(result.captcha.id, async (response) => {
                                 if (token !== ruleAutoSolveToken) {
                                     return;
                                 }
                                 if (response && response.success && response.text) {
                                     logger.info('自动识别成功:', response.text);
 
+                                    let freshSettings;
+                                    try {
+                                        const freshResp = await chrome.runtime.sendMessage({ action: 'getSettings' });
+                                        if (!freshResp || !freshResp.success || !freshResp.settings) {
+                                            throw new Error('未获取到最新设置');
+                                        }
+                                        freshSettings = freshResp.settings;
+                                    } catch (error) {
+                                        logger.error('重读设置失败，跳过自动填充', error);
+                                        return;
+                                    }
+
+                                    if (token !== ruleAutoSolveToken) {
+                                        return;
+                                    }
+
                                     // 自动填充（受"启用自动填充"开关控制）
-                                    if (settings.autoFill) {
-                                        handleFill(response.text, { autoSubmit: settings.autoSubmit }, (fillResult) => {
+                                    if (freshSettings.autoFill) {
+                                        handleFill(response.text, { autoSubmit: freshSettings.autoSubmit }, (fillResult) => {
                                             if (fillResult && fillResult.success) {
                                                 logger.info('自动填充完成');
                                             } else {
